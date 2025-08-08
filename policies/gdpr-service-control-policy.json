@@ -1,0 +1,215 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyUnencryptedStorage",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutObject",
+        "rds:CreateDBInstance",
+        "rds:CreateDBCluster",
+        "ec2:RunInstances"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "Bool": {
+          "s3:x-amz-server-side-encryption": "false"
+        }
+      }
+    },
+    {
+      "Sid": "DenyPublicS3Buckets",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutBucketAcl",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:DeleteBucketPublicAccessBlock"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "s3:x-amz-acl": [
+            "public-read",
+            "public-read-write",
+            "authenticated-read"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RequireSSLForS3Operations",
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::*/*"
+      ],
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    },
+    {
+      "Sid": "DenyRootAccountUsage",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:CreateVirtualMFADevice",
+        "iam:EnableMFADevice",
+        "iam:ResyncMFADevice",
+        "iam:ChangePassword",
+        "iam:CreateAccessKey",
+        "iam:DeactivateMFADevice",
+        "iam:DeleteAccessKey",
+        "iam:DeleteVirtualMFADevice",
+        "iam:UpdateAccessKey",
+        "iam:UploadSigningCertificate",
+        "iam:DeleteSigningCertificate",
+        "iam:UpdateSigningCertificate"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:PrincipalType": "Root"
+        }
+      }
+    },
+    {
+      "Sid": "RequireMFAForSensitiveOperations",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteRole",
+        "iam:DeleteUser",
+        "iam:DeletePolicy",
+        "iam:DetachUserPolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutUserPolicy",
+        "iam:PutRolePolicy",
+        "s3:DeleteBucket",
+        "rds:DeleteDBInstance",
+        "rds:DeleteDBCluster",
+        "ec2:TerminateInstances"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "BoolIfExists": {
+          "aws:MultiFactorAuthPresent": "false"
+        }
+      }
+    },
+    {
+      "Sid": "RestrictRegionAccess",
+      "Effect": "Deny",
+      "NotAction": [
+        "iam:*",
+        "sts:*",
+        "cloudfront:*",
+        "route53:*",
+        "support:*",
+        "trustedadvisor:*",
+        "budgets:*",
+        "ce:*",
+        "aws-portal:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:RequestedRegion": [
+            "us-east-1",
+            "us-west-2",
+            "eu-west-1",
+            "eu-central-1"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DenyInstanceTypesWithoutEncryption",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:RunInstances"
+      ],
+      "Resource": [
+        "arn:aws:ec2:*:*:instance/*"
+      ],
+      "Condition": {
+        "ForAllValues:StringNotEquals": {
+          "ec2:InstanceType": [
+            "t3.micro",
+            "t3.small",
+            "t3.medium",
+            "t3.large",
+            "m5.large",
+            "m5.xlarge",
+            "c5.large",
+            "c5.xlarge"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "RequireResourceTagging",
+      "Effect": "Deny",
+      "Action": [
+        "ec2:RunInstances",
+        "rds:CreateDBInstance",
+        "s3:CreateBucket"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/DataClassification": "true"
+        }
+      }
+    },
+    {
+      "Sid": "DenyModificationOfSecurityResources",
+      "Effect": "Deny",
+      "Action": [
+        "iam:DeleteRole",
+        "iam:DeletePolicy",
+        "iam:DetachRolePolicy",
+        "iam:PutRolePolicy",
+        "kms:DisableKey",
+        "kms:ScheduleKeyDeletion",
+        "cloudtrail:StopLogging",
+        "cloudtrail:DeleteTrail",
+        "config:DeleteConfigRule",
+        "config:DeleteConfigurationRecorder"
+      ],
+      "Resource": [
+        "arn:aws:iam::*:role/*gdpr*",
+        "arn:aws:iam::*:role/*security*",
+        "arn:aws:iam::*:role/*compliance*",
+        "arn:aws:iam::*:policy/*gdpr*",
+        "arn:aws:iam::*:policy/*security*",
+        "arn:aws:iam::*:policy/*compliance*",
+        "arn:aws:kms:*:*:key/*",
+        "arn:aws:cloudtrail:*:*:trail/*",
+        "arn:aws:config:*:*:config-rule/*"
+      ],
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalTag/Role": "SecurityAdmin"
+        }
+      }
+    },
+    {
+      "Sid": "PreventPrivilegeEscalation",
+      "Effect": "Deny",
+      "Action": [
+        "iam:CreateRole",
+        "iam:PutRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringNotEquals": {
+          "aws:PrincipalTag/Department": "Security"
+        }
+      }
+    }
+  ]
+}

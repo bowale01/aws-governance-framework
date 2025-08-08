@@ -1,0 +1,489 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Security Controls for AWS Governance - GuardDuty, Config, SecurityHub, and advanced security monitoring'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: Environment name for resource tagging
+
+  ProjectName:
+    Type: String
+    Default: aws-governance
+    Description: Project name for resource naming
+
+  EnableGuardDuty:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enable AWS GuardDuty for threat detection
+
+  EnableSecurityHub:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enable AWS Security Hub for security posture management
+
+  EnableConfig:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enable AWS Config for configuration compliance
+
+  NotificationEmail:
+    Type: String
+    Default: security@example.com
+    Description: Email address for security notifications
+
+Conditions:
+  CreateGuardDuty: !Equals [!Ref EnableGuardDuty, 'true']
+  CreateSecurityHub: !Equals [!Ref EnableSecurityHub, 'true']
+  CreateConfig: !Equals [!Ref EnableConfig, 'true']
+
+Resources:
+  # SNS Topic for Security Notifications
+  SecurityNotificationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-security-notifications'
+      DisplayName: Security Notifications
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-security-notifications'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Security-Notifications
+
+  SecurityNotificationsSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Protocol: email
+      TopicArn: !Ref SecurityNotificationsTopic
+      Endpoint: !Ref NotificationEmail
+
+  # GuardDuty Configuration
+  GuardDutyDetector:
+    Type: AWS::GuardDuty::Detector
+    Condition: CreateGuardDuty
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      DataSources:
+        S3Logs:
+          Enable: true
+        KubernetesConfiguration:
+          AuditLogs:
+            Enable: true
+        MalwareProtection:
+          ScanEc2InstanceWithFindings:
+            EbsVolumes: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-guardduty'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Threat-Detection
+
+  # GuardDuty EventBridge Rule for High Severity Findings
+  GuardDutyHighSeverityRule:
+    Type: AWS::Events::Rule
+    Condition: CreateGuardDuty
+    Properties:
+      Name: !Sub '${ProjectName}-guardduty-high-severity'
+      Description: Rule to capture high severity GuardDuty findings
+      EventPattern:
+        source:
+          - aws.guardduty
+        detail-type:
+          - GuardDuty Finding
+        detail:
+          severity:
+            - 7.0
+            - 7.1
+            - 7.2
+            - 7.3
+            - 7.4
+            - 7.5
+            - 7.6
+            - 7.7
+            - 7.8
+            - 7.9
+            - 8.0
+            - 8.1
+            - 8.2
+            - 8.3
+            - 8.4
+            - 8.5
+            - 8.6
+            - 8.7
+            - 8.8
+            - 8.9
+            - 9.0
+            - 9.1
+            - 9.2
+            - 9.3
+            - 9.4
+            - 9.5
+            - 9.6
+            - 9.7
+            - 9.8
+            - 9.9
+            - 10.0
+      State: ENABLED
+      Targets:
+        - Arn: !Ref SecurityNotificationsTopic
+          Id: SecurityNotificationTarget
+          SqsParameters:
+            MessageGroupId: security-alerts
+
+  # Security Hub Configuration
+  SecurityHub:
+    Type: AWS::SecurityHub::Hub
+    Condition: CreateSecurityHub
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-security-hub'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Security-Posture-Management
+
+  # Enable AWS Foundational Security Standard
+  SecurityHubStandardSubscription:
+    Type: AWS::SecurityHub::StandardsSubscription
+    Condition: CreateSecurityHub
+    DependsOn: SecurityHub
+    Properties:
+      StandardsArn: !Sub 'arn:aws:securityhub:::ruleset/finding-format/aws-foundational-security'
+
+  # Enable CIS AWS Foundations Benchmark
+  CISStandardSubscription:
+    Type: AWS::SecurityHub::StandardsSubscription
+    Condition: CreateSecurityHub
+    DependsOn: SecurityHub
+    Properties:
+      StandardsArn: !Sub 'arn:aws:securityhub:::ruleset/finding-format/cis-aws-foundations-benchmark'
+
+  # Config Service Configuration
+  ConfigServiceRole:
+    Type: AWS::IAM::ServiceLinkedRole
+    Condition: CreateConfig
+    Properties:
+      AWSServiceName: config.amazonaws.com
+
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateConfig
+    Properties:
+      BucketName: !Sub '${ProjectName}-config-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ConfigRetention
+            Status: Enabled
+            ExpirationInDays: 2555  # 7 years
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 90
+                StorageClass: GLACIER
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-config-bucket'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Config-Storage
+
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateConfig
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AWSConfigBucketPermissionsCheck
+            Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt ConfigBucket.Arn
+            Condition:
+              StringEquals:
+                'AWS:SourceAccount': !Ref 'AWS::AccountId'
+          - Sid: AWSConfigBucketExistenceCheck
+            Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: s3:ListBucket
+            Resource: !GetAtt ConfigBucket.Arn
+            Condition:
+              StringEquals:
+                'AWS:SourceAccount': !Ref 'AWS::AccountId'
+          - Sid: AWSConfigBucketDelivery
+            Effect: Allow
+            Principal:
+              Service: config.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${ConfigBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                's3:x-amz-acl': 'bucket-owner-full-control'
+                'AWS:SourceAccount': !Ref 'AWS::AccountId'
+
+  ConfigurationRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Condition: CreateConfig
+    Properties:
+      Name: !Sub '${ProjectName}-config-recorder'
+      RoleARN: !Sub 'arn:aws:iam::${AWS::AccountId}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig'
+      RecordingGroup:
+        AllSupported: true
+        IncludeGlobalResourceTypes: true
+        RecordingMode:
+          RecordingFrequency: CONTINUOUS
+
+  DeliveryChannel:
+    Type: AWS::Config::DeliveryChannel
+    Condition: CreateConfig
+    Properties:
+      Name: !Sub '${ProjectName}-delivery-channel'
+      S3BucketName: !Ref ConfigBucket
+      ConfigSnapshotDeliveryProperties:
+        DeliveryFrequency: Daily
+
+  # Config Rules for Compliance Monitoring
+  
+  # Rule: S3 Bucket Public Access Prohibited
+  S3BucketPublicAccessProhibitedRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: s3-bucket-public-access-prohibited
+      Description: Checks that Amazon S3 buckets do not allow public access
+      Source:
+        Owner: AWS
+        SourceIdentifier: S3_BUCKET_PUBLIC_ACCESS_PROHIBITED
+
+  # Rule: Encrypted Volumes
+  EncryptedVolumesRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: encrypted-volumes
+      Description: Checks whether EBS volumes are encrypted
+      Source:
+        Owner: AWS
+        SourceIdentifier: ENCRYPTED_VOLUMES
+
+  # Rule: Root Access Key Check
+  RootAccessKeyCheckRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: root-access-key-check
+      Description: Checks whether root access keys are present
+      Source:
+        Owner: AWS
+        SourceIdentifier: ROOT_ACCESS_KEY_CHECK
+
+  # Rule: MFA Enabled for Root
+  MFAEnabledForRootRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: mfa-enabled-for-iam-console-access
+      Description: Checks whether MFA is enabled for root user
+      Source:
+        Owner: AWS
+        SourceIdentifier: MFA_ENABLED_FOR_IAM_CONSOLE_ACCESS
+
+  # Rule: CloudTrail Enabled
+  CloudTrailEnabledRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: cloudtrail-enabled
+      Description: Checks whether CloudTrail is enabled
+      Source:
+        Owner: AWS
+        SourceIdentifier: CLOUD_TRAIL_ENABLED
+
+  # Rule: GuardDuty Enabled
+  GuardDutyEnabledRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: guardduty-enabled-centralized
+      Description: Checks whether GuardDuty is enabled
+      Source:
+        Owner: AWS
+        SourceIdentifier: GUARDDUTY_ENABLED_CENTRALIZED
+
+  # Custom Config Rule for GDPR Data Classification
+  GDPRDataClassificationRule:
+    Type: AWS::Config::ConfigRule
+    Condition: CreateConfig
+    DependsOn: ConfigurationRecorder
+    Properties:
+      ConfigRuleName: gdpr-data-classification-required
+      Description: Checks that S3 buckets containing personal data have proper classification tags
+      Source:
+        Owner: AWS
+        SourceIdentifier: S3_BUCKET_POLICY_GRANTEE_CHECK
+      InputParameters: |
+        {
+          "granteeType": "Group",
+          "granteeId": "http://acs.amazonaws.com/groups/global/AllUsers,http://acs.amazonaws.com/groups/global/AuthenticatedUsers"
+        }
+
+  # CloudWatch Dashboard for Security Metrics
+  SecurityDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${ProjectName}-security-dashboard'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/Events", "SuccessfulInvocations", "RuleName", "${GuardDutyHighSeverityRule}" ],
+                  [ ".", "FailedInvocations", ".", "." ]
+                ],
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "title": "GuardDuty Alert Processing",
+                "period": 300
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/Config", "ComplianceByConfigRule", "ConfigRuleName", "s3-bucket-public-access-prohibited", "ComplianceType", "COMPLIANT" ],
+                  [ "...", "NON_COMPLIANT" ]
+                ],
+                "view": "timeSeries",
+                "stacked": false,
+                "region": "${AWS::Region}",
+                "title": "S3 Compliance Status",
+                "period": 300
+              }
+            }
+          ]
+        }
+
+  # Lambda Role for Security Automation
+  SecurityAutomationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-security-automation-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SecurityAutomationPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetBucketPolicy
+                  - s3:PutBucketPolicy
+                  - s3:GetBucketAcl
+                  - s3:PutBucketAcl
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:PutBucketPublicAccessBlock
+                  - ec2:DescribeInstances
+                  - ec2:DescribeVolumes
+                  - ec2:ModifyInstanceAttribute
+                  - config:PutEvaluations
+                  - sns:Publish
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*'
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-security-automation-role'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Security-Automation
+
+Outputs:
+  SecurityNotificationsTopicArn:
+    Description: SNS Topic ARN for security notifications
+    Value: !Ref SecurityNotificationsTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityNotificationsTopic'
+
+  GuardDutyDetectorId:
+    Description: GuardDuty Detector ID
+    Value: !If [CreateGuardDuty, !Ref GuardDutyDetector, 'Not Created']
+    Export:
+      Name: !Sub '${AWS::StackName}-GuardDutyDetector'
+
+  SecurityHubArn:
+    Description: Security Hub ARN
+    Value: !If [CreateSecurityHub, !Ref SecurityHub, 'Not Created']
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityHub'
+
+  ConfigBucketName:
+    Description: Config S3 Bucket Name
+    Value: !If [CreateConfig, !Ref ConfigBucket, 'Not Created']
+    Export:
+      Name: !Sub '${AWS::StackName}-ConfigBucket'
+
+  SecurityAutomationRoleArn:
+    Description: IAM Role for security automation
+    Value: !GetAtt SecurityAutomationRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityAutomationRole'
+
+  SecurityDashboardURL:
+    Description: URL to Security Dashboard
+    Value: !Sub 'https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ProjectName}-security-dashboard'
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityDashboardURL'

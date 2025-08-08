@@ -1,0 +1,154 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aws-governance-framework"
+version = "1.0.0"
+authors = [
+    {name = "AWS Governance Team", email = "governance@example.com"},
+]
+description = "Comprehensive AWS Governance and Compliance Framework for GDPR, SOC 2, and ISO 27001"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.8"
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Security",
+    "Topic :: Internet :: WWW/HTTP :: Site Management",
+]
+keywords = ["aws", "governance", "compliance", "gdpr", "security", "automation"]
+dependencies = [
+    "boto3>=1.34.131",
+    "botocore>=1.34.131",
+    "pyyaml>=6.0.1",
+    "jinja2>=3.1.4",
+    "click>=8.1.7",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.2",
+    "pytest-mock>=3.14.0",
+    "black>=24.4.2",
+    "flake8>=7.1.0",
+    "mypy>=1.10.1",
+    "boto3-stubs[essential]>=1.34.131",
+    "types-PyYAML>=6.0.12.20240311",
+]
+docs = [
+    "mkdocs>=1.5.0",
+    "mkdocs-material>=9.0.0",
+    "mkdocs-mermaid2-plugin>=1.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/example/aws-governance-framework"
+Documentation = "https://aws-governance-framework.readthedocs.io/"
+Repository = "https://github.com/example/aws-governance-framework.git"
+"Bug Tracker" = "https://github.com/example/aws-governance-framework/issues"
+
+[project.scripts]
+aws-data-discovery = "src.governance.data_discovery:main"
+gdpr-assessment = "src.compliance.gdpr_assessment:main"
+config-rules-manager = "config_rules.gdpr_config_rules:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*", "config_rules*"]
+exclude = ["tests*", "docs*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.yaml", "*.yml", "*.json", "*.md"]
+
+[tool.black]
+line-length = 100
+target-version = ['py38', 'py39', 'py310', 'py311']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.mypy]
+python_version = "3.8"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_decorators = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = "boto3.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "botocore.*"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra -q --strict-markers"
+testpaths = [
+    "tests",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+]
+
+[tool.coverage.run]
+source = ["src", "config_rules"]
+omit = [
+    "*/tests/*",
+    "*/test_*",
+    "setup.py",
+]
+
+[tool.coverage.report]
+precision = 2
+show_missing = true
+skip_covered = false
+
+[tool.flake8]
+max-line-length = 100
+extend-ignore = [
+    "E203",  # whitespace before ':'
+    "W503",  # line break before binary operator
+]
+exclude = [
+    ".git",
+    "__pycache__",
+    "build",
+    "dist",
+    ".venv",
+    ".tox",
+]

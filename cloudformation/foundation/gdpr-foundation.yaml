@@ -1,0 +1,472 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'GDPR Foundation Infrastructure - Core AWS services with privacy and security controls'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: Environment name for resource tagging and configuration
+
+  ProjectName:
+    Type: String
+    Default: gdpr-foundation
+    Description: Project name for resource naming and tagging
+
+  DataClassification:
+    Type: String
+    Default: Sensitive
+    AllowedValues: [Public, Internal, Confidential, Sensitive]
+    Description: Data classification level for this infrastructure
+
+  RetentionPeriodDays:
+    Type: Number
+    Default: 2555  # 7 years for GDPR compliance
+    MinValue: 30
+    MaxValue: 3650
+    Description: Data retention period in days for GDPR compliance
+
+  EnableEncryption:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Enable encryption for all data at rest and in transit
+
+Resources:
+  # KMS Key for GDPR Data Encryption
+  GDPRKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: KMS key for GDPR data encryption
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: Allow CloudTrail encryption
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action:
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+              - kms:Encrypt
+              - kms:ReEncrypt*
+              - kms:Decrypt
+            Resource: '*'
+          - Sid: Allow S3 encryption
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action:
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+              - kms:Encrypt
+              - kms:ReEncrypt*
+              - kms:Decrypt
+            Resource: '*'
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-kms-key'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DataClassification
+          Value: !Ref DataClassification
+        - Key: Purpose
+          Value: GDPR-Encryption
+        - Key: Compliance
+          Value: GDPR
+
+  GDPRKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/${ProjectName}-gdpr-key'
+      TargetKeyId: !Ref GDPRKMSKey
+
+  # S3 Bucket for GDPR Data Storage
+  GDPRDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-gdpr-data-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref GDPRKMSKey
+            BucketKeyEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: GDPRDataRetention
+            Status: Enabled
+            ExpirationInDays: !Ref RetentionPeriodDays
+            NoncurrentVersionExpirationInDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogsBucket
+        LogFilePrefix: gdpr-data-access/
+      NotificationConfiguration:
+        CloudWatchConfigurations:
+          - Event: s3:ObjectCreated:*
+            CloudWatchConfiguration:
+              LogGroupName: !Ref GDPRLogGroup
+          - Event: s3:ObjectRemoved:*
+            CloudWatchConfiguration:
+              LogGroupName: !Ref GDPRLogGroup
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-data-bucket'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: DataClassification
+          Value: !Ref DataClassification
+        - Key: Purpose
+          Value: GDPR-Data-Storage
+        - Key: Compliance
+          Value: GDPR
+        - Key: DataRetentionDays
+          Value: !Ref RetentionPeriodDays
+
+  # S3 Bucket for Access Logs
+  AccessLogsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-access-logs-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref GDPRKMSKey
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: AccessLogsRetention
+            Status: Enabled
+            ExpirationInDays: !Ref RetentionPeriodDays
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-access-logs-bucket'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Access-Logs
+        - Key: Compliance
+          Value: GDPR
+
+  # CloudTrail for GDPR Audit Trail
+  GDPRCloudTrail:
+    Type: AWS::CloudTrail::Trail
+    Properties:
+      TrailName: !Sub '${ProjectName}-gdpr-audit-trail'
+      S3BucketName: !Ref CloudTrailBucket
+      S3KeyPrefix: 'cloudtrail-logs/'
+      IncludeGlobalServiceEvents: true
+      IsMultiRegionTrail: true
+      EnableLogFileValidation: true
+      KMSKeyId: !Ref GDPRKMSKey
+      EventSelectors:
+        - ReadWriteType: All
+          IncludeManagementEvents: true
+          DataResources:
+            - Type: 'AWS::S3::Object'
+              Values: 
+                - !Sub '${GDPRDataBucket}/*'
+            - Type: 'AWS::S3::Bucket'
+              Values:
+                - !Ref GDPRDataBucket
+      InsightSelectors:
+        - InsightType: ApiCallRateInsight
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-cloudtrail'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: GDPR-Audit-Trail
+        - Key: Compliance
+          Value: GDPR
+
+  # S3 Bucket for CloudTrail Logs
+  CloudTrailBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ProjectName}-cloudtrail-${Environment}-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref GDPRKMSKey
+            BucketKeyEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: CloudTrailLogsRetention
+            Status: Enabled
+            ExpirationInDays: !Ref RetentionPeriodDays
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 90
+                StorageClass: GLACIER
+              - TransitionInDays: 365
+                StorageClass: DEEP_ARCHIVE
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-cloudtrail-bucket'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: CloudTrail-Logs
+        - Key: Compliance
+          Value: GDPR
+
+  # CloudTrail Bucket Policy
+  CloudTrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CloudTrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AWSCloudTrailAclCheck
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt CloudTrailBucket.Arn
+          - Sid: AWSCloudTrailWrite
+            Effect: Allow
+            Principal:
+              Service: cloudtrail.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${CloudTrailBucket.Arn}/cloudtrail-logs/*'
+            Condition:
+              StringEquals:
+                's3:x-amz-acl': 'bucket-owner-full-control'
+
+  # CloudWatch Log Group for GDPR Events
+  GDPRLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/gdpr/${ProjectName}/${Environment}'
+      RetentionInDays: !Ref RetentionPeriodDays
+      KmsKeyId: !GetAtt GDPRKMSKey.Arn
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-logs'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: GDPR-Logging
+        - Key: Compliance
+          Value: GDPR
+
+  # IAM Role for GDPR Data Processing
+  GDPRDataProcessorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-gdpr-data-processor-${Environment}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: 
+                - lambda.amazonaws.com
+                - ec2.amazonaws.com
+            Action: sts:AssumeRole
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                'aws:PrincipalTag/Department': 'DataProtection'
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: GDPRDataAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:GetObjectTagging
+                  - s3:PutObjectTagging
+                Resource:
+                  - !Sub '${GDPRDataBucket}/*'
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - !GetAtt GDPRDataBucket.Arn
+              - Effect: Allow
+                Action:
+                  - kms:Encrypt
+                  - kms:Decrypt
+                  - kms:ReEncrypt*
+                  - kms:GenerateDataKey*
+                  - kms:DescribeKey
+                Resource:
+                  - !GetAtt GDPRKMSKey.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !GetAtt GDPRLogGroup.Arn
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-processor-role'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: GDPR-Data-Processing
+        - Key: Compliance
+          Value: GDPR
+
+  # VPC for GDPR Infrastructure (Basic Setup)
+  GDPRVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-gdpr-vpc'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: GDPR-Infrastructure
+        - Key: Compliance
+          Value: GDPR
+
+  # VPC Flow Logs for Network Monitoring
+  VPCFlowLogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: vpc-flow-logs.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: flowlogsDeliveryRolePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogGroups
+                  - logs:DescribeLogStreams
+                Resource: '*'
+
+  VPCFlowLog:
+    Type: AWS::EC2::FlowLog
+    Properties:
+      ResourceType: VPC
+      ResourceId: !Ref GDPRVPC
+      TrafficType: ALL
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Sub '/aws/vpc/flowlogs/${ProjectName}'
+      DeliverLogsPermissionArn: !GetAtt VPCFlowLogsRole.Arn
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-vpc-flow-logs'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Purpose
+          Value: Network-Monitoring
+        - Key: Compliance
+          Value: GDPR
+
+Outputs:
+  GDPRKMSKeyId:
+    Description: KMS Key ID for GDPR encryption
+    Value: !Ref GDPRKMSKey
+    Export:
+      Name: !Sub '${AWS::StackName}-KMSKey'
+
+  GDPRKMSKeyArn:
+    Description: KMS Key ARN for GDPR encryption
+    Value: !GetAtt GDPRKMSKey.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-KMSKeyArn'
+
+  GDPRDataBucketName:
+    Description: S3 bucket for GDPR data storage
+    Value: !Ref GDPRDataBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-DataBucket'
+
+  GDPRDataBucketArn:
+    Description: S3 bucket ARN for GDPR data storage
+    Value: !GetAtt GDPRDataBucket.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-DataBucketArn'
+
+  CloudTrailArn:
+    Description: CloudTrail ARN for audit logging
+    Value: !GetAtt GDPRCloudTrail.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-CloudTrail'
+
+  GDPRLogGroupName:
+    Description: CloudWatch Log Group for GDPR events
+    Value: !Ref GDPRLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-LogGroup'
+
+  GDPRDataProcessorRoleArn:
+    Description: IAM Role for GDPR data processing
+    Value: !GetAtt GDPRDataProcessorRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-ProcessorRole'
+
+  VPCId:
+    Description: VPC ID for GDPR infrastructure
+    Value: !Ref GDPRVPC
+    Export:
+      Name: !Sub '${AWS::StackName}-VPC'
+
+  Environment:
+    Description: Environment name
+    Value: !Ref Environment
+    Export:
+      Name: !Sub '${AWS::StackName}-Environment'
+
+  DataClassification:
+    Description: Data classification level
+    Value: !Ref DataClassification
+    Export:
+      Name: !Sub '${AWS::StackName}-DataClassification'

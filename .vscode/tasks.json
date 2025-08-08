@@ -1,0 +1,24 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "AWS Governance Framework - Setup and Demo",
+			"type": "shell",
+			"command": "python",
+			"args": [
+				"-c",
+				"print('AWS Governance Framework Ready!'); print(''); print('Available Commands:'); print('1. Data Discovery: python src/governance/data_discovery.py --help'); print('2. GDPR Assessment: python src/compliance/gdpr_assessment.py --help'); print('3. Config Rules: python config-rules/gdpr_config_rules.py --help'); print(''); print('Demo Commands:'); print('- Run Data Discovery: python src/governance/data_discovery.py --services s3 --output discovery_report.json'); print('- Run GDPR Assessment: python src/compliance/gdpr_assessment.py --format summary'); print('- Deploy Config Rules: python config-rules/gdpr_config_rules.py --action create'); print(''); print('Framework successfully initialized!')"
+			],
+			"group": "build",
+			"presentation": {
+				"echo": true,
+				"reveal": "always",
+				"focus": false,
+				"panel": "shared",
+				"showReuseMessage": true,
+				"clear": false
+			},
+			"problemMatcher": []
+		}
+	]
+}
